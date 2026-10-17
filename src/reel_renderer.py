@@ -24,6 +24,8 @@ from PIL import Image, ImageDraw, ImageFont
 from svglib.svglib import svg2rlg
 from reportlab.graphics import renderPM
 
+from src.themes import get_theme, board_colors as _board_colors
+
 # ---------------------------------------------------------------------------
 # Canvas constants
 # ---------------------------------------------------------------------------
@@ -59,18 +61,21 @@ def _load_font(size: int) -> ImageFont.FreeTypeFont:
 
 
 def _board_to_png(board: chess.Board, flipped: bool, size: int,
-                  last_move: chess.Move = None) -> Image.Image:
+                  last_move: chess.Move = None,
+                  colors: dict | None = None) -> Image.Image:
     """Render a chess board to a Pillow Image."""
+    if colors is None:
+        colors = {
+            "square light": "#f0d9b5",
+            "square dark":  "#b58863",
+            "arrow":        "#cc0000cc",
+        }
     svg_str = chess.svg.board(
         board,
         flipped=flipped,
         size=size,
         lastmove=last_move,
-        colors={
-            "square light": "#f0d9b5",
-            "square dark":  "#b58863",
-            "arrow":        "#cc0000cc",
-        },
+        colors=colors,
     )
     with tempfile.NamedTemporaryFile(suffix=".svg", delete=False,
                                      mode="w", encoding="utf-8") as f:
@@ -108,9 +113,10 @@ def _side_label(board: chess.Board) -> str:
 # ---------------------------------------------------------------------------
 # Frame builders
 # ---------------------------------------------------------------------------
-def _base_canvas(board_img: Image.Image, board_y: int = BOARD_Y) -> Image.Image:
+def _base_canvas(board_img: Image.Image, board_y: int = BOARD_Y,
+                 bg_color: tuple[int, int, int] = BG_COLOR) -> Image.Image:
     """Create a canvas with the board pasted in."""
-    canvas = Image.new("RGB", (REEL_W, REEL_H), BG_COLOR)
+    canvas = Image.new("RGB", (REEL_W, REEL_H), bg_color)
     bx = (REEL_W - BOARD_SIZE) // 2
     canvas.paste(board_img, (bx, board_y), board_img)
     return canvas
@@ -123,7 +129,8 @@ def _draw_header(draw: ImageDraw.Draw, title: str) -> None:
               font=_load_font(60), fill=TEXT_PRIMARY, anchor="mt")
 
 
-def _draw_footer_puzzle(draw: ImageDraw.Draw, side: str, rating: str, themes: list[str]) -> None:
+def _draw_footer_puzzle(draw: ImageDraw.Draw, side: str, rating: str, themes: list[str],
+                        accent: tuple[int, int, int] = ACCENT) -> None:
     """Footer for intro/think frames."""
     footer_y = BOARD_Y + BOARD_SIZE + 30
     draw.text((REEL_W // 2, footer_y), side,
@@ -131,7 +138,7 @@ def _draw_footer_puzzle(draw: ImageDraw.Draw, side: str, rating: str, themes: li
     diff = _rating_label(rating)
     draw.text((REEL_W // 2, footer_y + 65),
               f"{diff}  -  Rating {rating}",
-              font=_load_font(34), fill=ACCENT, anchor="mt")
+              font=_load_font(34), fill=accent, anchor="mt")
     display_themes = [t for t in themes if t not in ("mate", "puzzleId")][:3]
     if display_themes:
         draw.text((REEL_W // 2, footer_y + 115),
@@ -220,7 +227,8 @@ def _draw_footer_move(draw: ImageDraw.Draw, moves_so_far: list[tuple[str, str]],
 
 
 def _draw_footer_outro(draw: ImageDraw.Draw, puzzle_id: str,
-                       moves_so_far: list[tuple[str, str]]) -> None:
+                       moves_so_far: list[tuple[str, str]],
+                       accent: tuple[int, int, int] = ACCENT) -> None:
     """Outro footer — full move list in grey then CTA."""
     footer_y = BOARD_Y + BOARD_SIZE + 24
     font_moves = _load_font(38)
@@ -251,7 +259,7 @@ def _draw_footer_outro(draw: ImageDraw.Draw, puzzle_id: str,
     draw.text((REEL_W // 2, y), "Follow for daily puzzles",
               font=_load_font(44), fill=TEXT_PRIMARY, anchor="mt")
     draw.text((REEL_W // 2, y + 58), "@thechesssignal",
-              font=_load_font(42), fill=ACCENT, anchor="mt")
+              font=_load_font(42), fill=accent, anchor="mt")
     draw.text((REEL_W // 2, y + 112),
               f"lichess.org/training/{puzzle_id}",
               font=_load_font(26), fill=TEXT_SECONDARY, anchor="mt")
@@ -269,13 +277,14 @@ def _make_frames(img: Image.Image, duration_secs: float) -> list[np.ndarray]:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
-def render_reel(puzzle: dict, output_path: Path) -> Path:
+def render_reel(puzzle: dict, output_path: Path, theme_name: str = "classic") -> Path:
     """
     Render a puzzle solution Reel and save as MP4.
 
     Args:
         puzzle:      dict with FEN, Moves, Rating, PuzzleId, Themes
         output_path: where to write the .mp4
+        theme_name:  board colour theme (classic, blue, green, purple, dark, midnight)
 
     Returns:
         output_path
@@ -285,6 +294,11 @@ def render_reel(puzzle: dict, output_path: Path) -> Path:
     rating    = puzzle.get("Rating", "?")
     puzzle_id = puzzle.get("PuzzleId", "")
     themes    = puzzle.get("Themes", "").split()
+
+    theme = get_theme(theme_name)
+    bcolors = _board_colors(theme_name)
+    bg = theme["bg"]
+    accent = theme["accent"]
 
     # Set up board — apply opponent's first move to get the puzzle position
     board = chess.Board(fen)
@@ -298,22 +312,22 @@ def render_reel(puzzle: dict, output_path: Path) -> Path:
 
     flipped   = (board.turn == chess.BLACK)
     side      = _side_label(board)
-    board_img = _board_to_png(board, flipped, BOARD_SIZE, last_move=opponent_move)
+    board_img = _board_to_png(board, flipped, BOARD_SIZE, last_move=opponent_move, colors=bcolors)
 
     all_frames: list[np.ndarray] = []
 
     # --- Frame 1: Intro ---
-    canvas = _base_canvas(board_img)
+    canvas = _base_canvas(board_img, bg_color=bg)
     draw = ImageDraw.Draw(canvas)
     _draw_header(draw, "Can you solve this?")
-    _draw_footer_puzzle(draw, side, rating, themes)
+    _draw_footer_puzzle(draw, side, rating, themes, accent=accent)
     all_frames += _make_frames(canvas, 2.0)
 
     # --- Frame 2: Think ---
-    canvas = _base_canvas(board_img)
+    canvas = _base_canvas(board_img, bg_color=bg)
     draw = ImageDraw.Draw(canvas)
     _draw_header(draw, "Here's the solution...")
-    _draw_footer_puzzle(draw, side, rating, themes)
+    _draw_footer_puzzle(draw, side, rating, themes, accent=accent)
     all_frames += _make_frames(canvas, 1.5)
 
     # --- Solution move frames ---
@@ -351,18 +365,18 @@ def render_reel(puzzle: dict, output_path: Path) -> Path:
 
         moves_so_far.append((label, san))
 
-        last_bimg = _board_to_png(board2, flipped, BOARD_SIZE, last_move=move)
-        canvas = _base_canvas(last_bimg)
+        last_bimg = _board_to_png(board2, flipped, BOARD_SIZE, last_move=move, colors=bcolors)
+        canvas = _base_canvas(last_bimg, bg_color=bg)
         draw = ImageDraw.Draw(canvas)
         _draw_header(draw, "Solution")
         _draw_footer_move(draw, list(moves_so_far), total_moves)
         all_frames += _make_frames(canvas, 1.5)
 
     # --- Outro frame (4.0s) ---
-    canvas = _base_canvas(last_bimg)
+    canvas = _base_canvas(last_bimg, bg_color=bg)
     draw = ImageDraw.Draw(canvas)
     _draw_header(draw, "Did you get it?")
-    _draw_footer_outro(draw, puzzle_id, moves_so_far)
+    _draw_footer_outro(draw, puzzle_id, moves_so_far, accent=accent)
     all_frames += _make_frames(canvas, 4.0)
 
     # --- Write MP4 ---
@@ -374,6 +388,195 @@ def render_reel(puzzle: dict, output_path: Path) -> Path:
         codec="libx264",
         quality=8,
         pixelformat="yuv420p",  # required for Instagram compatibility
+        macro_block_size=None,
+    )
+    return output_path
+
+
+# ---------------------------------------------------------------------------
+# Game reel
+# ---------------------------------------------------------------------------
+def _draw_header_game(draw: ImageDraw.Draw, title: str, subtitle: str,
+                      accent: tuple[int, int, int] = ACCENT) -> None:
+    draw.text((REEL_W // 2, 40), "@thechesssignal",
+              font=_load_font(36), fill=TEXT_SECONDARY, anchor="mt")
+    draw.text((REEL_W // 2, 90), title,
+              font=_load_font(56), fill=TEXT_PRIMARY, anchor="mt")
+    draw.text((REEL_W // 2, 150), subtitle,
+              font=_load_font(34), fill=accent, anchor="mt")
+
+
+def _draw_footer_game_moves(draw: ImageDraw.Draw, moves_so_far: list[tuple[str, str]],
+                            total: int, result: str) -> None:
+    footer_y = BOARD_Y + BOARD_SIZE + 24
+    font_label = _load_font(36)
+    line_h = 46
+
+    draw.text((REEL_W // 2, footer_y),
+              f"Move {len(moves_so_far)} / {total}",
+              font=_load_font(30), fill=TEXT_SECONDARY, anchor="mt")
+
+    y = footer_y + 44
+
+    current_label, current_san = moves_so_far[-1]
+    current_token = f"{current_label} {current_san}"
+
+    i = 0
+    while i < len(moves_so_far):
+        label, san = moves_so_far[i]
+        is_last = (i == len(moves_so_far) - 1)
+
+        has_black = (not label.endswith("...") and i + 1 < len(moves_so_far))
+        black_label, black_san = moves_so_far[i + 1] if has_black else (None, None)
+        black_is_last = has_black and (i + 1 == len(moves_so_far) - 1)
+
+        white_text = f"{label} {san}"
+        white_color = HIGHLIGHT if is_last else TEXT_SECONDARY
+
+        if has_black:
+            black_text = f"  {black_san}"
+            black_color = HIGHLIGHT if black_is_last else TEXT_SECONDARY
+
+            w_bbox = draw.textbbox((0, 0), white_text, font=font_label)
+            b_bbox = draw.textbbox((0, 0), black_text, font=font_label)
+            total_w = (w_bbox[2] - w_bbox[0]) + (b_bbox[2] - b_bbox[0])
+            start_x = (REEL_W - total_w) // 2
+
+            draw.text((start_x, y), white_text, font=font_label, fill=white_color, anchor="lt")
+            draw.text((start_x + (w_bbox[2] - w_bbox[0]), y), black_text,
+                      font=font_label, fill=black_color, anchor="lt")
+            i += 2
+        else:
+            draw.text((REEL_W // 2, y), white_text,
+                      font=font_label, fill=white_color, anchor="mt")
+            i += 1
+
+        y += line_h
+
+
+def _draw_footer_game_outro(draw: ImageDraw.Draw, moves_all: list[tuple[str, str]],
+                            result: str, time_control: str, subtitle: str,
+                            accent: tuple[int, int, int] = ACCENT) -> None:
+    footer_y = BOARD_Y + BOARD_SIZE + 24
+    font_moves = _load_font(34)
+    line_h = 44
+
+    draw.text((REEL_W // 2, footer_y), f"Result: {result}",
+              font=_load_font(38), fill=HIGHLIGHT, anchor="mt")
+
+    y = footer_y + 50
+    i = 0
+    while i < len(moves_all):
+        label, san = moves_all[i]
+        has_black = (not label.endswith("...") and i + 1 < len(moves_all))
+
+        if has_black:
+            _, black_san = moves_all[i + 1]
+            row = f"{label} {san}  {black_san}"
+            i += 2
+        else:
+            row = f"{label} {san}"
+            i += 1
+
+        draw.text((REEL_W // 2, y), row,
+                  font=font_moves, fill=TEXT_SECONDARY, anchor="mt")
+        y += line_h
+
+    y += 20
+    draw.text((REEL_W // 2, y), subtitle,
+              font=_load_font(36), fill=TEXT_PRIMARY, anchor="mt")
+    draw.text((REEL_W // 2, y + 50), "@thechesssignal",
+              font=_load_font(40), fill=accent, anchor="mt")
+
+
+def render_game_reel(
+    moves_san: list[str],
+    result: str = "1-0",
+    time_control: str = "10 min rapid",
+    header_title: str = "Game Replay",
+    header_subtitle: str = "Playing White",
+    output_path: Path = Path("output/game_reel.mp4"),
+    theme_name: str = "classic",
+) -> Path:
+    """
+    Render a full game as a 1080×1920 MP4 Reel.
+
+    Args:
+        moves_san:       list of SAN move strings (e.g. ["d4", "d5", "Nc3", ...])
+        result:          game result string (e.g. "1-0")
+        time_control:    time control label
+        header_title:    top header text
+        header_subtitle: secondary header text
+        output_path:     where to write the .mp4
+        theme_name:      board colour theme
+
+    Returns:
+        output_path
+    """
+    theme = get_theme(theme_name)
+    bcolors = _board_colors(theme_name)
+    bg = theme["bg"]
+    accent = theme["accent"]
+
+    board = chess.Board()
+    flipped = False
+
+    all_frames: list[np.ndarray] = []
+
+    # --- Intro frame (2.5s) ---
+    board_img = _board_to_png(board, flipped, BOARD_SIZE, colors=bcolors)
+    canvas = _base_canvas(board_img, bg_color=bg)
+    draw = ImageDraw.Draw(canvas)
+    _draw_header_game(draw, header_title, header_subtitle, accent=accent)
+    # footer
+    footer_y = BOARD_Y + BOARD_SIZE + 30
+    draw.text((REEL_W // 2, footer_y), "White to move",
+              font=_load_font(46), fill=TEXT_PRIMARY, anchor="mt")
+    draw.text((REEL_W // 2, footer_y + 60), time_control,
+              font=_load_font(32), fill=accent, anchor="mt")
+    all_frames += _make_frames(canvas, 2.5)
+
+    # --- Move frames ---
+    moves_so_far: list[tuple[str, str]] = []
+    total = len(moves_san)
+    last_bimg = board_img
+
+    for i, san_str in enumerate(moves_san):
+        try:
+            move = board.parse_san(san_str)
+            is_black = (board.turn == chess.BLACK)
+            move_num = board.fullmove_number
+            label = f"{move_num}..." if is_black else f"{move_num}."
+            board.push(move)
+        except (chess.InvalidMoveError, chess.IllegalMoveError, ValueError) as e:
+            print(f"Warning: skipping invalid move {san_str}: {e}")
+            continue
+
+        moves_so_far.append((label, san_str))
+
+        last_bimg = _board_to_png(board, flipped, BOARD_SIZE, last_move=move, colors=bcolors)
+        canvas = _base_canvas(last_bimg, bg_color=bg)
+        draw = ImageDraw.Draw(canvas)
+        _draw_header_game(draw, header_title, header_subtitle, accent=accent)
+        _draw_footer_game_moves(draw, list(moves_so_far), total, result)
+        all_frames += _make_frames(canvas, 1.2)
+
+    # --- Outro frame (4.0s) ---
+    canvas = _base_canvas(last_bimg, bg_color=bg)
+    draw = ImageDraw.Draw(canvas)
+    _draw_header_game(draw, header_title, header_subtitle, accent=accent)
+    _draw_footer_game_outro(draw, moves_so_far, result, time_control, header_subtitle, accent=accent)
+    all_frames += _make_frames(canvas, 4.0)
+
+    # --- Write MP4 ---
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    iio.imwrite(
+        str(output_path),
+        all_frames,
+        fps=FPS,
+        codec="libx264",
+        quality=8,
+        pixelformat="yuv420p",
         macro_block_size=None,
     )
     return output_path

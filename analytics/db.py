@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS games (
     opening         TEXT,
     played_at       TIMESTAMP,
     pgn             TEXT,
-    imported_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    imported_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    gotw_used_at    TIMESTAMP               -- when featured as Game of the Week
 );
 
 CREATE TABLE IF NOT EXISTS stats_snapshots (
@@ -159,3 +160,72 @@ def get_last_played_at(conn: sqlite3.Connection, source: str, account: str) -> s
         (source, account),
     ).fetchone()
     return row[0] if row and row[0] else None
+
+
+# ---------------------------------------------------------------------------
+# Game of the Week helpers
+# ---------------------------------------------------------------------------
+
+def ensure_gotw_column(conn: sqlite3.Connection) -> None:
+    """Add gotw_used_at column if it doesn't exist (migration helper)."""
+    try:
+        conn.execute("SELECT gotw_used_at FROM games LIMIT 1")
+    except sqlite3.OperationalError:
+        conn.execute("ALTER TABLE games ADD COLUMN gotw_used_at TIMESTAMP")
+        conn.commit()
+
+
+def get_recent_rapid_wins(
+    conn: sqlite3.Connection,
+    account: str,
+    days: int = 30,
+) -> list[dict]:
+    """
+    Get rapid wins from the last N days, excluding games already used as GOTW.
+    Returns list of game dicts sorted by played_at descending.
+    """
+    ensure_gotw_column(conn)
+    rows = conn.execute(
+        """SELECT * FROM games
+           WHERE account = ?
+             AND time_class = 'rapid'
+             AND result = 'win'
+             AND gotw_used_at IS NULL
+             AND pgn IS NOT NULL AND pgn != ''
+             AND played_at >= datetime('now', ?)
+           ORDER BY played_at DESC""",
+        (account.lower(), f"-{days} days"),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def mark_gotw_used(conn: sqlite3.Connection, game_id: str, account: str) -> None:
+    """Mark a game as used for Game of the Week."""
+    ensure_gotw_column(conn)
+    conn.execute(
+        "UPDATE games SET gotw_used_at = datetime('now') WHERE game_id = ? AND account = ?",
+        (game_id, account.lower()),
+    )
+    conn.commit()
+
+
+def unmark_gotw(conn: sqlite3.Connection, game_id: str, account: str) -> None:
+    """Unmark a game (allow it to be picked again)."""
+    ensure_gotw_column(conn)
+    conn.execute(
+        "UPDATE games SET gotw_used_at = NULL WHERE game_id = ? AND account = ?",
+        (game_id, account.lower()),
+    )
+    conn.commit()
+
+
+def get_last_gotw_opening(conn: sqlite3.Connection, account: str) -> str | None:
+    """Get the opening of the most recently featured Game of the Week."""
+    ensure_gotw_column(conn)
+    row = conn.execute(
+        """SELECT opening FROM games
+           WHERE account = ? AND gotw_used_at IS NOT NULL
+           ORDER BY gotw_used_at DESC LIMIT 1""",
+        (account.lower(),),
+    ).fetchone()
+    return row["opening"] if row else None

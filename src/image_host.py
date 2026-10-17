@@ -167,6 +167,15 @@ def upload_image(image_path: Path) -> str:
     """
     errors = []
 
+    # Try catbox first (direct URLs work better with Instagram API)
+    try:
+        url = _upload_catbox(image_path)
+        print(f"[image_host] Uploaded to catbox.moe: {url}")
+        return url
+    except Exception as e:
+        errors.append(f"catbox.moe: {e}")
+        print(f"[image_host] catbox.moe failed: {e}")
+
     if GH_PAT:
         try:
             url = _upload_github(image_path)
@@ -176,15 +185,99 @@ def upload_image(image_path: Path) -> str:
             errors.append(f"GitHub Releases: {e}")
             print(f"[image_host] GitHub Releases failed: {e}")
 
+    raise RuntimeError(
+        "All image upload methods failed. Ensure GH_PAT is set in your secrets.\n"
+        + "\n".join(errors)
+    )
+
+
+def _upload_catbox_video(video_path: Path) -> str:
+    """Upload a video file to catbox.moe."""
+    with open(video_path, "rb") as f:
+        resp = requests.post(
+            "https://catbox.moe/user/api.php",
+            data={"reqtype": "fileupload"},
+            files={"fileToUpload": (video_path.name, f, "video/mp4")},
+            timeout=120,
+        )
+    resp.raise_for_status()
+    url = resp.text.strip()
+    if not url.startswith("https://files.catbox.moe/"):
+        raise RuntimeError(f"Unexpected catbox response: {url!r}")
+    return url
+
+
+def _upload_github_video(video_path: Path) -> str:
+    """Upload a video as a GitHub release asset and return the download URL."""
+    release = _get_or_create_release()
+    upload_url = release["upload_url"].split("{")[0]
+
+    headers = {
+        "Authorization": f"Bearer {GH_PAT}",
+        "Content-Type":  "application/octet-stream",
+    }
+    with open(video_path, "rb") as f:
+        r = requests.post(
+            upload_url,
+            headers=headers,
+            params={"name": video_path.name},
+            data=f,
+            timeout=120,
+        )
+
+    if r.status_code == 422:
+        assets = requests.get(
+            f"{_GH_API}/repos/{GH_REPO}/releases/{release['id']}/assets",
+            headers={"Authorization": f"Bearer {GH_PAT}", "Accept": "application/vnd.github+json"},
+            timeout=_TIMEOUT,
+        ).json()
+        for asset in assets:
+            if asset["name"] == video_path.name:
+                requests.delete(
+                    f"{_GH_API}/repos/{GH_REPO}/releases/assets/{asset['id']}",
+                    headers={"Authorization": f"Bearer {GH_PAT}", "Accept": "application/vnd.github+json"},
+                    timeout=_TIMEOUT,
+                )
+                break
+        with open(video_path, "rb") as f:
+            r = requests.post(
+                upload_url,
+                headers=headers,
+                params={"name": video_path.name},
+                data=f,
+                timeout=120,
+            )
+
+    r.raise_for_status()
+    _cleanup_old_assets(release["id"], keep_count=8)
+    return r.json()["browser_download_url"]
+
+
+def upload_video(video_path: Path) -> str:
+    """
+    Upload `video_path` to a public host and return the direct HTTPS URL.
+    Raises RuntimeError if all methods fail.
+    """
+    errors = []
+
     try:
-        url = _upload_catbox(image_path)
-        print(f"[image_host] Uploaded to catbox.moe: {url}")
+        url = _upload_catbox_video(video_path)
+        print(f"[image_host] Uploaded video to catbox.moe: {url}")
         return url
     except Exception as e:
         errors.append(f"catbox.moe: {e}")
-        print(f"[image_host] catbox.moe failed: {e}")
+        print(f"[image_host] catbox.moe video upload failed: {e}")
+
+    if GH_PAT:
+        try:
+            url = _upload_github_video(video_path)
+            print(f"[image_host] Uploaded video to GitHub Releases: {url}")
+            return url
+        except Exception as e:
+            errors.append(f"GitHub Releases: {e}")
+            print(f"[image_host] GitHub Releases video upload failed: {e}")
 
     raise RuntimeError(
-        "All image upload methods failed. Ensure GH_PAT is set in your secrets.\n"
+        "All video upload methods failed. Ensure GH_PAT is set in your secrets.\n"
         + "\n".join(errors)
     )

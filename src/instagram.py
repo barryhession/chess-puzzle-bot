@@ -351,3 +351,61 @@ def post_stories(video_url: str) -> str:
     media_id = publish_data["id"]
     print(f"[instagram] Stories published! Media ID: {media_id}")
     return media_id
+
+
+def publish_reel(video_url: str, caption: str) -> str:
+    """
+    Publish a video as an Instagram Reel (appears in feed + Reels tab).
+
+    Args:
+        video_url: publicly accessible HTTPS URL of the MP4 video
+        caption:   post caption text
+
+    Returns:
+        The published media's numeric ID string.
+    """
+    account_id = _account_id()
+    token = _token()
+
+    # Step 1 – create Reel container
+    print("[instagram] Creating Reel container…")
+    container_data = _post(
+        f"{account_id}/media",
+        {
+            "media_type": "REELS",
+            "video_url":  video_url,
+            "caption":    caption,
+            "access_token": token,
+        },
+    )
+    container_id = container_data["id"]
+    print(f"[instagram] Reel container created: {container_id}")
+
+    # Poll until the video is ready (Meta needs time to download + transcode)
+    print("[instagram] Waiting for Reel to process…")
+    for attempt in range(30):
+        time.sleep(5)
+        status_resp = requests.get(
+            f"{_BASE}/{container_id}",
+            params={"fields": "status_code", "access_token": token},
+            timeout=_TIMEOUT,
+        )
+        status = status_resp.json().get("status_code", "UNKNOWN")
+        print(f"[instagram] Processing status: {status} (attempt {attempt + 1})")
+        if status == "FINISHED":
+            break
+        if status == "ERROR":
+            raise RuntimeError("Reel video processing failed on Meta's side")
+
+    # Step 2 – publish
+    print("[instagram] Publishing Reel…")
+    publish_data = _post(
+        f"{account_id}/media_publish",
+        {
+            "creation_id":  container_id,
+            "access_token": token,
+        },
+    )
+    media_id = publish_data["id"]
+    print(f"[instagram] Reel published! Media ID: {media_id}")
+    return media_id
