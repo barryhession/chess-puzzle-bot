@@ -113,9 +113,9 @@ def build_caption(title: str, abbrev: str) -> str:
     lines = [
         f"First FIDE title: {title} ({abbrev}) ♟️",
         "",
-        "Thousands of bullet games over the years, then one focused week of "
-        "rapid tournaments on World Chess, FIDE's official online platform. "
-        f"{abbrev} means holding the rating across 50 rated tournament games, "
+        "Earned in rapid: one focused week of rapid tournaments on World Chess, "
+        "FIDE's official online platform. "
+        f"{abbrev} means holding the rating across 50 rated rapid tournament games, "
         "so it rewards consistency, not one lucky streak.",
         "",
         "It's an online title, not an over-the-board one, but it's official, "
