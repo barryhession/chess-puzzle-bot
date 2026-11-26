@@ -62,6 +62,21 @@ def load_certificate(path: Path) -> Image.Image:
         return Image.open(f"{prefix}.png").convert("RGB")
 
 
+# Fractional box (left, top, right, bottom) covering the holder's name on a
+# FIDE title diploma. Pixelated so the name can't be recovered.
+FIDE_NAME_BOX = (0.25, 0.515, 0.75, 0.58)
+
+
+def redact(cert: Image.Image, box: tuple[float, float, float, float]) -> Image.Image:
+    """Pixelate a fractional region of the certificate."""
+    l, t, r, b = (int(v * d) for v, d in zip(box, (cert.width, cert.height) * 2))
+    region = cert.crop((l, t, r, b))
+    small = region.resize((max(1, region.width // 110), max(1, region.height // 110)), Image.BILINEAR)
+    cert = cert.copy()
+    cert.paste(small.resize(region.size, Image.NEAREST), (l, t))
+    return cert
+
+
 def render_title_graphic(cert: Image.Image, title: str, abbrev: str,
                          stats: list[str], output_path: Path) -> Path:
     canvas = Image.new("RGB", (CANVAS_W, CANVAS_H), BG_COLOR)
@@ -121,6 +136,8 @@ def main():
     parser.add_argument("--title", default="Arena Candidate Master")
     parser.add_argument("--abbrev", default="ACM")
     parser.add_argument("--stat", action="append", default=[], help="Footer line (repeatable)")
+    parser.add_argument("--show-name", action="store_true",
+                        help="Don't pixelate the holder's name on the certificate")
     parser.add_argument("--out", type=Path, help="Draft folder (default: news/drafts/<timestamp>_title)")
     args = parser.parse_args()
 
@@ -129,6 +146,8 @@ def main():
     draft_dir.mkdir(parents=True, exist_ok=True)
 
     cert = load_certificate(args.certificate)
+    if not args.show_name:
+        cert = redact(cert, FIDE_NAME_BOX)
     render_title_graphic(cert, args.title, args.abbrev, args.stat, draft_dir / "graphic.png")
 
     caption = build_caption(args.title, args.abbrev)
